@@ -109,6 +109,7 @@ pub async fn save_settings(
     let dark = theme::detect_dark();
     if let Some(window) = app.get_webview_window("main") {
         let active = effects::apply(&window, prefs.visual_effects, dark);
+        effects::apply_solid_background(&window, active);
         state
             .effects_active
             .store(active, std::sync::atomic::Ordering::Relaxed);
@@ -362,25 +363,43 @@ pub async fn sidecars_status(state: State<'_, AppState>) -> Result<Value, String
 }
 
 #[tauri::command]
-pub async fn pick_folder(initial: Option<String>, title: Option<String>) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut dialog = rfd::FileDialog::new();
-        if let Some(title) = title {
-            dialog = dialog.set_title(&title);
+pub async fn pick_folder(
+    app: AppHandle,
+    initial: Option<String>,
+    title: Option<String>,
+) -> Option<String> {
+    // rfd uses its in-process GTK3 dialog on Linux (feature `gtk3`), never
+    // xdg-desktop-portal over D-Bus. That avoids the portal NoReply error and
+    // hangs on desktops without a working portal. The dialog is created on the
+    // main thread, matching tauri-plugin-dialog's pattern.
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let initial_dir = initial.and_then(|path| {
+        let path = PathBuf::from(path);
+        if path.is_dir() {
+            Some(path)
+        } else {
+            None
         }
-        if let Some(initial) = initial {
-            let path = Path::new(&initial);
-            if path.is_dir() {
-                dialog = dialog.set_directory(path);
-            }
+    });
+    let scheduled = app.run_on_main_thread(move || {
+        let mut dialog = rfd::AsyncFileDialog::new();
+        if let Some(title) = title.as_deref() {
+            dialog = dialog.set_title(title);
         }
-        dialog
-            .pick_folder()
-            .map(|folder| folder.to_string_lossy().to_string())
-    })
-    .await
-    .ok()
-    .flatten()
+        if let Some(dir) = initial_dir.as_deref() {
+            dialog = dialog.set_directory(dir);
+        }
+        let future = dialog.pick_folder();
+        std::thread::spawn(move || {
+            let picked = tauri::async_runtime::block_on(future)
+                .map(|handle| handle.path().to_string_lossy().to_string());
+            let _ = tx.send(picked);
+        });
+    });
+    if scheduled.is_err() {
+        return None;
+    }
+    rx.await.ok().flatten()
 }
 
 fn spawn_os_open(program: &str, args: &[String]) -> bool {

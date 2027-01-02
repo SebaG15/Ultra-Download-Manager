@@ -46,12 +46,28 @@ fn has_portable_arg() -> bool {
 }
 
 /// Returns the executable directory when running in portable mode, or `None`
-/// in standard installed mode.
+/// in standard installed mode. Package launchers keep the real binary in
+/// `usr/bin`, so markers in parent folders (portable package root) are also
+/// accepted.
 pub fn portable_root() -> Option<PathBuf> {
     let exe_dir = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf));
-    detect_portable_root(exe_dir.as_deref(), has_portable_arg())
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))?;
+    let flag = has_portable_arg();
+    let mut cursor: Option<&Path> = Some(exe_dir.as_path());
+    for _ in 0..4 {
+        let Some(dir) = cursor else {
+            break;
+        };
+        if let Some(root) = detect_portable_root(Some(dir), false) {
+            return Some(root);
+        }
+        cursor = dir.parent();
+    }
+    if flag {
+        return Some(exe_dir);
+    }
+    None
 }
 
 pub fn is_portable() -> bool {

@@ -10,22 +10,7 @@
     "beforeBuildCommand": "npm --prefix ui run build"
   },
   "app": {
-    "windows": [
-      {
-        "label": "main",
-        "title": "Nexus Download Manager",
-        "width": 1280,
-        "height": 760,
-        "minWidth": 640,
-        "minHeight": 420,
-        "resizable": true,
-        "center": true,
-        "visible": false,
-        "decorations": false,
-        "transparent": true,
-        "shadow": true
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: http://asset.localhost; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; media-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     },

@@ -214,13 +214,33 @@ fn main() {
         })
         .setup(move |app| {
             let handle = app.handle().clone();
-            if let Some(window) = app.get_webview_window("main") {
-                let dark = theme::detect_dark();
-                let active = effects::apply(&window, prefs.visual_effects, dark);
-                let state = app.state::<AppState>();
-                state.effects_active.store(active, Ordering::Relaxed);
-                let _ = window.show();
+            let dark = theme::detect_dark();
+            // Create the window dynamically so X11 / low-RAM / legacy-GPU
+            // Linux sessions get an opaque solid window (#111318) instead of
+            // a transparent one that can render black without a compositor.
+            let transparent = effects::should_use_transparent_window(prefs.visual_effects);
+            let mut window_builder = tauri::WebviewWindowBuilder::new(
+                app,
+                "main",
+                tauri::WebviewUrl::App("index.html".into()),
+            )
+            .title("Nexus Download Manager")
+            .inner_size(1280.0, 760.0)
+            .min_inner_size(640.0, 420.0)
+            .resizable(true)
+            .center()
+            .visible(false)
+            .decorations(false)
+            .shadow(true)
+            .transparent(transparent);
+            if !transparent {
+                window_builder = window_builder.background_color(effects::OPAQUE_BACKGROUND);
             }
+            let window = window_builder.build()?;
+            let active = effects::apply(&window, prefs.visual_effects, dark);
+            let state = app.state::<AppState>();
+            state.effects_active.store(active, Ordering::Relaxed);
+            let _ = window.show();
             build_tray(app)?;
             poller::spawn(handle.clone(), state_dir.clone());
             spawn_clipboard_monitor(handle.clone(), state_dir.clone());

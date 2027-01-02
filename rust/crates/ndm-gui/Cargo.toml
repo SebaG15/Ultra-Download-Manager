@@ -21,8 +21,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync",
 tokio-tungstenite = { workspace = true }
 futures-util = { workspace = true }
 dirs = { workspace = true }
-# Native folder picker (xdg-desktop-portal on Linux, Win32 and AppKit native).
-rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# Native folder picker. On Linux use the in-process GTK3 dialog (no
+# xdg-desktop-portal / D-Bus requirement); Win32 and AppKit stay native.
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 # Clipboard copy and optional URL/magnet monitor.
 arboard = "3"
 

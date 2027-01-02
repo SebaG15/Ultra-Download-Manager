@@ -7,8 +7,9 @@
 //!   every effect fails or the OS is old.
 //! - Linux: `apply_wayland_blur` only on Wayland compositors with
 //!   `ext-background-effect-v1` (for example KDE Plasma 6.8+). X11, Xfce, GPUs
-//!   without support, systems with <= 4 GiB RAM or "Ligero" mode fall back to
-//!   the solid obsidian surface `#111318` with no `backdrop-blur`.
+//!   without support (legacy Intel / Nvidia), systems with <= 4 GiB RAM or
+//!   "Ligero" mode create an opaque window with the solid obsidian surface
+//!   `#111318` and no native transparency, so the window never renders black.
 //!
 //! The frontend receives `effects_active` and keeps the surface opaque when the
 //! native effect is not available, so text contrast is always guaranteed.
@@ -21,13 +22,43 @@ pub fn low_memory() -> bool {
     ndm_core::auto_tune::detect().total_ram_mb <= 4096
 }
 
+/// DRM vendor IDs (for example `0x8086` Intel, `0x10de` Nvidia) of the GPUs
+/// exposed by the kernel. Empty on systems without DRM information.
+#[cfg(target_os = "linux")]
+fn drm_vendors() -> Vec<String> {
+    let mut vendors = Vec::new();
+    if let Ok(cards) = std::fs::read_dir("/sys/class/drm") {
+        for card in cards.flatten() {
+            let name = card.file_name().to_string_lossy().to_string();
+            if !name.starts_with("card") || name.contains('-') {
+                continue;
+            }
+            let vendor = card.path().join("device/vendor");
+            if let Ok(value) = std::fs::read_to_string(vendor) {
+                vendors.push(value.trim().to_ascii_lowercase());
+            }
+        }
+    }
+    vendors
+}
+
+/// Legacy Intel (Bay Trail / Bay Trail-D like the Celeron N2805) and Nvidia
+/// X11 drivers render blank or black WebKitGTK windows with DMA-BUF and
+/// compositing enabled.
+#[cfg(target_os = "linux")]
+fn legacy_gpu() -> bool {
+    drm_vendors()
+        .iter()
+        .any(|vendor| vendor == "0x8086" || vendor == "0x10de")
+}
+
 /// True when the session can carry native translucency at all.
 #[allow(dead_code)]
 pub fn platform_capable() -> bool {
     #[cfg(target_os = "linux")]
     {
         let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
-        wayland && !low_memory()
+        wayland && !low_memory() && !legacy_gpu()
     }
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
@@ -36,6 +67,34 @@ pub fn platform_capable() -> bool {
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
         false
+    }
+}
+
+/// Decides, before the window is created, whether it may use a transparent
+/// surface. On Linux only Wayland without low RAM or legacy GPU qualifies;
+/// X11 always gets an opaque solid window (`#111318`).
+pub fn should_use_transparent_window(mode: VisualEffects) -> bool {
+    if mode == VisualEffects::Light || low_memory() {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        platform_capable()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
+
+/// Forces the solid obsidian surface ([`OPAQUE_BACKGROUND`]) when no native
+/// translucent effect is active. Keeps the window visually opaque even on
+/// compositors that created it with an ARGB visual.
+pub const OPAQUE_BACKGROUND: tauri::window::Color = tauri::window::Color(17, 19, 24, 255);
+
+pub fn apply_solid_background(window: &WebviewWindow, effects_active: bool) {
+    if !effects_active {
+        let _ = window.set_background_color(Some(OPAQUE_BACKGROUND));
     }
 }
 
@@ -99,20 +158,25 @@ pub fn apply(window: &WebviewWindow, mode: VisualEffects, dark: bool) -> bool {
     let _ = dark;
     clear_all(window);
     if mode == VisualEffects::Light {
+        apply_solid_background(window, false);
         return false;
     }
     #[cfg(target_os = "linux")]
     {
-        if std::env::var_os("WAYLAND_DISPLAY").is_none() || low_memory() {
+        if std::env::var_os("WAYLAND_DISPLAY").is_none() || low_memory() || legacy_gpu() {
+            apply_solid_background(window, false);
             return false;
         }
         // Compositors without ext-background-effect-v1 return an error here.
         let rect = rounded_rect(window);
-        window_vibrancy::apply_wayland_blur(window.clone(), rect).is_ok()
+        let active = window_vibrancy::apply_wayland_blur(window.clone(), rect).is_ok();
+        apply_solid_background(window, active);
+        active
     }
     #[cfg(target_os = "windows")]
     {
         if low_memory() {
+            apply_solid_background(window, false);
             return false;
         }
         if window_vibrancy::apply_mica(window.clone(), Some(dark)).is_ok() {
@@ -126,11 +190,14 @@ pub fn apply(window: &WebviewWindow, mode: VisualEffects, dark: bool) -> bool {
         if window_vibrancy::apply_acrylic(window.clone(), Some(tint)).is_ok() {
             return true;
         }
-        window_vibrancy::apply_blur(window.clone(), Some(tint)).is_ok()
+        let active = window_vibrancy::apply_blur(window.clone(), Some(tint)).is_ok();
+        apply_solid_background(window, active);
+        active
     }
     #[cfg(target_os = "macos")]
     {
         if low_memory() {
+            apply_solid_background(window, false);
             return false;
         }
         if macos_major_version() >= 26 {
@@ -142,53 +209,48 @@ pub fn apply(window: &WebviewWindow, mode: VisualEffects, dark: bool) -> bool {
                 return true;
             }
         }
-        window_vibrancy::apply_vibrancy(
+        let active = window_vibrancy::apply_vibrancy(
             window.clone(),
             window_vibrancy::NSVisualEffectMaterial::UnderWindowBackground,
             Some(window_vibrancy::NSVisualEffectState::Active),
             Some(14.0),
         )
-        .is_ok()
+        .is_ok();
+        apply_solid_background(window, active);
+        active
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
         let _ = (window, dark);
+        apply_solid_background(window, false);
         false
     }
 }
 
-/// Linux (Intel/Nvidia, X11) WebKitGTK DMA-BUF workaround. Must run BEFORE GTK
-/// and WebKitGTK are initialised. The user's own value is always respected.
+fn env_set_if_absent(name: &str, value: &str) {
+    if std::env::var_os(name).is_none() {
+        std::env::set_var(name, value);
+    }
+}
+
+/// Linux (old Intel/Nvidia, X11, low RAM) WebKitGTK workarounds. Must run
+/// BEFORE GTK and WebKitGTK are initialised. Any value the user already set in
+/// the environment is always respected.
 pub fn linux_dmabuf_quirk() {
     #[cfg(target_os = "linux")]
     {
-        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some() {
-            return;
-        }
         let has_display = std::env::var_os("DISPLAY").is_some();
         let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
         let x11_session = has_display && !wayland;
-        let mut intel_or_nvidia = false;
-        if let Ok(cards) = std::fs::read_dir("/sys/class/drm") {
-            for card in cards.flatten() {
-                let name = card.file_name().to_string_lossy().to_string();
-                if !name.starts_with("card") || name.contains('-') {
-                    continue;
-                }
-                let vendor = card.path().join("device/vendor");
-                if let Ok(value) = std::fs::read_to_string(vendor) {
-                    let v = value.trim().to_ascii_lowercase();
-                    // 0x8086 = Intel, 0x10de = Nvidia. Old Intel Bay Trail and
-                    // Nvidia X11 drivers render blank windows with DMA-BUF.
-                    if v == "0x8086" || v == "0x10de" {
-                        intel_or_nvidia = true;
-                        break;
-                    }
-                }
-            }
+        let intel_or_nvidia = legacy_gpu();
+        let intel = drm_vendors().iter().any(|vendor| vendor == "0x8086");
+        if x11_session || intel_or_nvidia || low_memory() {
+            env_set_if_absent("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
         }
-        if x11_session || (intel_or_nvidia && !wayland) {
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        // Old Intel GPUs and X11 sessions without a compositor render black
+        // WebKitGTK windows when WebKit's compositing mode is active.
+        if x11_session || intel || low_memory() {
+            env_set_if_absent("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
         }
     }
 }
