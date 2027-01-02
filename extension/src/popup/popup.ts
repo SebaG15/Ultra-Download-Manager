@@ -391,6 +391,6 @@ downloadAllBtn.addEventListener("click", () => {
   mediaList.querySelectorAll<HTMLButtonElement>(".media-download-btn").forEach(markDownloadSent);
   showToast(`Enviados ${currentMedia.length} elementos a Nexus Download Manager.`);
 });
-window.addEventListener("unload", () => { if (queueTimer !== undefined) window.clearInterval(queueTimer); });
+window.addEventListener("pagehide", () => { if (queueTimer !== undefined) window.clearInterval(queueTimer); });
 
 void init();

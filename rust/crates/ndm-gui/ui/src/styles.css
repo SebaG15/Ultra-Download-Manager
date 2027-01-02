@@ -734,7 +734,7 @@ html[data-tauri="1"] .titlebar {
 }
 .table-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 74px 132px 84px 56px 98px;
+  grid-template-columns: minmax(0, 1fr) 74px 132px 84px 56px 112px;
   align-items: center;
   gap: 8px;
   height: 30px;
@@ -791,7 +791,7 @@ html[data-tauri="1"] .titlebar {
   top: 0;
   height: 58px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 74px 132px 84px 56px 98px;
+  grid-template-columns: minmax(0, 1fr) 74px 132px 84px 56px 112px;
   align-items: center;
   gap: 8px;
   padding: 0 12px;
@@ -2430,7 +2430,7 @@ html[data-motion="reduced"] *::after {
   }
   .table-head,
   .row {
-    grid-template-columns: minmax(0, 1fr) 70px 124px 82px 98px;
+    grid-template-columns: minmax(0, 1fr) 70px 124px 82px 112px;
   }
   .col-eta {
     display: none;
@@ -2449,7 +2449,7 @@ html[data-motion="reduced"] *::after {
   }
   .table-head,
   .row {
-    grid-template-columns: minmax(0, 1fr) 70px 124px 96px;
+    grid-template-columns: minmax(0, 1fr) 70px 124px 112px;
   }
   .col-speed {
     display: none !important;
@@ -2545,7 +2545,7 @@ html[data-motion="reduced"] *::after {
   }
   .table-head,
   .row {
-    grid-template-columns: minmax(0, 1fr) 108px 96px;
+    grid-template-columns: minmax(0, 1fr) 96px 112px;
     gap: 6px;
     padding: 0 8px;
   }
@@ -2634,7 +2634,7 @@ html[data-motion="reduced"] *::after {
 @media (max-width: 520px) {
   .table-head,
   .row {
-    grid-template-columns: minmax(0, 1fr) 96px;
+    grid-template-columns: minmax(0, 1fr) 112px;
   }
   .col-progress {
     display: none !important;
