@@ -135,7 +135,9 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             build-essential pkg-config curl wget file ca-certificates xz-utils \
-            binutils patchelf librsvg2-bin libxdo-dev \
+            binutils patchelf python3 librsvg2-bin libxdo-dev \
+            libgdk-pixbuf2.0-bin libglib2.0-bin \
+            gir1.2-webkit2-4.1 gir1.2-gtk-3.0 \
             libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev
 
       - uses: actions/setup-node@v7
@@ -206,6 +208,17 @@ jobs:
           name: ndm-extension
           path: rust/dist/browser-extension
 
+      - name: Empaquetar runtime WebKitGTK 4.1 embebido
+        working-directory: ./rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf build-linux-root
+          mkdir -p build-linux-root/usr/bin
+          cp target/release/ndm target/release/ndm-gui build-linux-root/usr/bin/
+          python3 packaging/linux/bundle_webkit.py bundle build-linux-root
+          du -sh build-linux-root build-linux-root/usr/lib | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Empaquetar .deb, portable.tar.gz y AppImage
         working-directory: ./rust
         shell: bash
@@ -215,65 +228,92 @@ jobs:
           DEB_VER="${VER}-1"
           mkdir -p dist
 
-          # 1. .deb con postinst que registra com.ndm.bridge en los navegadores
+          # 1. .deb: runtime completo en /opt/ndm y lanzadores con entorno embebido
           PKG="build-deb/ndm_${VER}_amd64"
           rm -rf build-deb
           mkdir -p "$PKG/DEBIAN" "$PKG/opt/ndm/browser-extension" \
                    "$PKG/usr/bin" "$PKG/usr/share/applications" "$PKG/usr/share/metainfo" \
-                   "$PKG/usr/lib/systemd/user"
-          cp target/release/ndm target/release/ndm-gui "$PKG/opt/ndm/"
+                   "$PKG/usr/share/icons/hicolor/scalable/apps"
+          cp -a build-linux-root/. "$PKG/opt/ndm/"
           cp dist/browser-extension/*.zip "$PKG/opt/ndm/browser-extension/"
-          ln -s /opt/ndm/ndm "$PKG/usr/bin/ndm"
-          ln -s /opt/ndm/ndm-gui "$PKG/usr/bin/ndm-gui"
           cp packaging/ndm.desktop "$PKG/usr/share/applications/ndm.desktop"
           cp packaging/ndm.appdata.xml "$PKG/usr/share/metainfo/ndm.appdata.xml"
-          cp ../assets/app-icon.svg "$PKG/usr/share/icons/hicolor/scalable/apps/ndm.svg" 2>/dev/null || {
-            mkdir -p "$PKG/usr/share/icons/hicolor/scalable/apps"
-            cp ../assets/app-icon.svg "$PKG/usr/share/icons/hicolor/scalable/apps/ndm.svg"
-          }
+          cp ../assets/app-icon.svg "$PKG/usr/share/icons/hicolor/scalable/apps/ndm.svg"
           for sz in 16 32 48 64 128 256 512; do
             mkdir -p "$PKG/usr/share/icons/hicolor/${sz}x${sz}/apps"
             cp "../assets/icons/icon-${sz}.png" "$PKG/usr/share/icons/hicolor/${sz}x${sz}/apps/ndm.png"
           done
+          cat > "$PKG/usr/bin/ndm-gui" <<'EOF'
+          #!/bin/sh
+          ROOT=/opt/ndm
+          cd "$ROOT" || exit 1
+          export LD_LIBRARY_PATH="$ROOT/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export GIO_EXTRA_MODULES="$ROOT/usr/lib/gio/modules${GIO_EXTRA_MODULES:+:$GIO_EXTRA_MODULES}"
+          export GI_TYPELIB_PATH="$ROOT/usr/lib/girepository-1.0${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
+          export GDK_PIXBUF_MODULEDIR="$ROOT/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders"
+          export GDK_PIXBUF_MODULE_FILE="$ROOT/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+          export WEBKIT_EXEC_PATH="$ROOT/usr/lib/webkit2gtk-4.1"
+          export WEBKIT_INJECTED_BUNDLE_PATH="$ROOT/usr/lib/webkit2gtk-4.1/injected-bundle"
+          exec "$ROOT/usr/bin/ndm-gui" "$@"
+          EOF
+          cp "$PKG/usr/bin/ndm-gui" "$PKG/usr/bin/ndm"
+          sed -i 's#/ndm-gui" "\$@"#/ndm" "$@"#' "$PKG/usr/bin/ndm"
+          chmod 0755 "$PKG/usr/bin/ndm-gui" "$PKG/usr/bin/ndm"
           cat > "$PKG/DEBIAN/control" <<EOF
           Package: ndm
           Version: ${DEB_VER}
           Section: net
           Priority: optional
           Architecture: amd64
-          Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libayatana-appindicator3-1 | libappindicator3-1, libc6 (>= 2.35), libfontconfig1, libfreetype6, libexpat1, libxkbcommon0, libx11-6, libxcb1, libxkbcommon-x11-0, libdbus-1-3
+          Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libfreetype6, libexpat1, libgl1, libegl1, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0
+          Installed-Size: $(du -sk "$PKG" | cut -f1)
           Maintainer: SebaG15 <https://github.com/SebaG15/Ultra-Download-Manager>
-          Description: Nexus Download Manager (Tauri v2 + Rust, Obsidian Blue)
+          Description: Nexus Download Manager (Tauri v2 + Rust, Obsidian Blue) con WebKitGTK 4.1 embebido
           Homepage: https://github.com/SebaG15/Ultra-Download-Manager
           EOF
           cat > "$PKG/DEBIAN/postinst" <<'EOF'
           #!/bin/sh
           set -e
-          if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
-            su -s /bin/sh "$SUDO_USER" -c "/usr/bin/ndm install-browser-hosts" >/dev/null 2>&1 || true
-          else
-            /usr/bin/ndm install-browser-hosts >/dev/null 2>&1 || true
-          fi
+          # Los hosts nativos (com.ndm.bridge) se registran en el primer arranque
+          # de ndm-gui o con `ndm install-browser-hosts`. Este postinst no usa
+          # D-Bus, su, sudo ni red, asi que nunca bloquea la instalacion.
           exit 0
           EOF
           chmod 0755 "$PKG/DEBIAN/postinst"
           dpkg-deb --build --root-owner-group "$PKG" "dist/ndm-${VER}-linux-x64.deb"
 
-          # 2. Portable tar.gz (portable.txt -> ./data y ./bin)
+          # 2. Portable tar.gz (portable.txt -> ./data y ./bin; runtime en usr/)
           PORT="build-portable/ndm-${VER}-linux-x64"
           rm -rf build-portable
+          mkdir -p "$PORT"
+          cp -a build-linux-root/. "$PORT/"
           mkdir -p "$PORT/browser-extension"
-          cp target/release/ndm target/release/ndm-gui "$PORT/"
           cp dist/browser-extension/*.zip "$PORT/browser-extension/"
           touch "$PORT/portable.txt"
+          cat > "$PORT/ndm-gui" <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          cd "$HERE" || exit 1
+          export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export GIO_EXTRA_MODULES="$HERE/usr/lib/gio/modules${GIO_EXTRA_MODULES:+:$GIO_EXTRA_MODULES}"
+          export GI_TYPELIB_PATH="$HERE/usr/lib/girepository-1.0${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
+          export GDK_PIXBUF_MODULEDIR="$HERE/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders"
+          export GDK_PIXBUF_MODULE_FILE="$HERE/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+          export WEBKIT_EXEC_PATH="$HERE/usr/lib/webkit2gtk-4.1"
+          export WEBKIT_INJECTED_BUNDLE_PATH="$HERE/usr/lib/webkit2gtk-4.1/injected-bundle"
+          exec "$HERE/usr/bin/ndm-gui" "$@"
+          EOF
+          cp "$PORT/ndm-gui" "$PORT/ndm"
+          sed -i 's#/ndm-gui" "\$@"#/ndm" "$@"#' "$PORT/ndm"
+          chmod 0755 "$PORT/ndm-gui" "$PORT/ndm"
           tar -C build-portable -czf "dist/ndm-${VER}-linux-x64-portable.tar.gz" "ndm-${VER}-linux-x64"
 
           # 3. AppImage
           APPDIR="build-appdir/Nexus Download Manager.AppDir"
           rm -rf build-appdir
-          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/metainfo" \
+          mkdir -p "$APPDIR/usr/share/applications" "$APPDIR/usr/share/metainfo" \
                    "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$APPDIR/usr/share/icons/hicolor/scalable/apps"
-          cp target/release/ndm target/release/ndm-gui "$APPDIR/usr/bin/"
+          cp -a build-linux-root/. "$APPDIR/"
           cp packaging/ndm.desktop "$APPDIR/ndm.desktop"
           cp packaging/ndm.desktop "$APPDIR/usr/share/applications/ndm.desktop"
           cp packaging/ndm.appdata.xml "$APPDIR/usr/share/metainfo/ndm.appdata.xml"
@@ -284,18 +324,20 @@ jobs:
           cat > "$APPDIR/AppRun" <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
+          cd "$HERE" || exit 1
+          export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export GIO_EXTRA_MODULES="$HERE/usr/lib/gio/modules${GIO_EXTRA_MODULES:+:$GIO_EXTRA_MODULES}"
+          export GI_TYPELIB_PATH="$HERE/usr/lib/girepository-1.0${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
+          export GDK_PIXBUF_MODULEDIR="$HERE/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders"
+          export GDK_PIXBUF_MODULE_FILE="$HERE/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+          export WEBKIT_EXEC_PATH="$HERE/usr/lib/webkit2gtk-4.1"
+          export WEBKIT_INJECTED_BUNDLE_PATH="$HERE/usr/lib/webkit2gtk-4.1/injected-bundle"
           exec "$HERE/usr/bin/ndm-gui" "$@"
           EOF
-          chmod +x "$APPDIR/AppRun"
+          chmod 0755 "$APPDIR/AppRun"
           curl -fsSL -o /tmp/appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
           chmod +x /tmp/appimagetool
-          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 /tmp/appimagetool "$APPDIR" "dist/ndm-${VER}-linux-x64.AppImage" || {
-            echo "appimagetool fallo; usando empaquetado AppImage manual" >&2
-            mkdir -p build-appimg
-            rm -rf build-appimg/squashfs-root
-            cp -r "$APPDIR" build-appimg/squashfs-root
-            mksquashfs build-appimg/squashfs-root build-appimg/app.squashfs -root-owned -noappend 2>/dev/null || true
-          }
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 /tmp/appimagetool "$APPDIR" "dist/ndm-${VER}-linux-x64.AppImage"
 
           ls -lh dist/
           sha256sum dist/ndm-${VER}-linux-x64.deb dist/ndm-${VER}-linux-x64-portable.tar.gz dist/ndm-${VER}-linux-x64.AppImage | tee -a "$GITHUB_STEP_SUMMARY" || true
@@ -304,7 +346,31 @@ jobs:
             test -s "$f"
             echo "- $(basename "$f"): $(stat -c%s "$f") bytes" | tee -a "$GITHUB_STEP_SUMMARY"
           done
-          dpkg-deb -I dist/ndm-${VER}-linux-x64.deb | grep -E "Package|Version|Depends" | tee -a "$GITHUB_STEP_SUMMARY"
+          dpkg-deb -I dist/ndm-${VER}-linux-x64.deb | grep -E "Package|Version|Depends|Installed-Size" | tee -a "$GITHUB_STEP_SUMMARY"
+          if dpkg-deb -f dist/ndm-${VER}-linux-x64.deb Depends | grep -q "libwebkit2gtk"; then
+            echo "FAIL: el .deb sigue dependiendo de libwebkit2gtk-4.1-0" >&2
+            exit 1
+          fi
+
+      - name: Verificar WebKit embebido y gates (paquetes extraidos)
+        working-directory: ./rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${NDM_VERSION}"
+          rm -rf build-verify && mkdir -p build-verify/deb build-verify/portable build-verify/appimage
+          dpkg-deb -x "dist/ndm-${VER}-linux-x64.deb" build-verify/deb
+          tar -xzf "dist/ndm-${VER}-linux-x64-portable.tar.gz" -C build-verify/portable
+          cp "dist/ndm-${VER}-linux-x64.AppImage" build-verify/ndm.AppImage
+          chmod +x build-verify/ndm.AppImage
+          (cd build-verify/appimage && ../ndm.AppImage --appimage-extract >/dev/null)
+          test -x build-verify/deb/usr/bin/ndm-gui
+          test -x build-verify/deb/opt/ndm/usr/bin/ndm-gui
+          test -x "build-verify/portable/ndm-${VER}-linux-x64/ndm-gui"
+          test -x build-verify/appimage/squashfs-root/AppRun
+          python3 packaging/linux/bundle_webkit.py verify build-verify/deb/opt/ndm | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 packaging/linux/bundle_webkit.py verify "build-verify/portable/ndm-${VER}-linux-x64" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 packaging/linux/bundle_webkit.py verify build-verify/appimage/squashfs-root | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:

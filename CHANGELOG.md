@@ -18,11 +18,21 @@
   desde 640×420.
 - **Transparencia adaptativa** con `window-vibrancy` 0.9+: liquid glass en
   macOS 26+, vibrancy en macOS anteriores, Mica/Acrylic/Blur en Windows y
-  `apply_wayland_blur` en Linux Wayland compatible; fallback sólido `#111318`
-  en X11/Xfce, equipos con 4 GB o menos, modo Ligero o `prefers-reduced-motion`.
+  `apply_wayland_blur` en Linux Wayland compatible; en X11/Xfce, equipos con
+  4 GB o menos, GPU no soportada o modo Ligero la ventana de Linux se crea
+  opaca con superficie sólida `#111318`, sin transparencia nativa, para no
+  quedar negra en X11 sin compositor.
 - **Ajuste Efectos visuales** (Automático/Completo/Ligero), detección real de
-  tema oscuro en Windows, macOS y Linux (incluido Linux Mint Xfce) y quirk
-  `WEBKIT_DISABLE_DMABUF_RENDERER=1` antes de GTK/WebKitGTK.
+  tema oscuro en Windows, macOS y Linux (incluido Linux Mint Xfce) y quirks
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1` / `WEBKIT_DISABLE_COMPOSITING_MODE=1`
+  antes de GTK/WebKitGTK en X11, RAM baja o GPUs Intel/Nvidia, respetando
+  siempre el valor del usuario.
+- **Linux autosuficiente**: WebKitGTK 4.1, JavaScriptCore, GTK3, GIO modules,
+  typelibs y procesos auxiliares WebKit embebidos en `.deb`, `AppImage` y
+  `portable.tar.gz`; el `.deb` ya no depende de `libwebkit2gtk-4.1-0`.
+- **Selector de carpetas sin portal**: en Linux usa el diálogo GTK3 en proceso
+  (`rfd`/`gtk3`), sin D-Bus ni `xdg-desktop-portal`; el `postinst` del `.deb`
+  ya no usa `su`, `sudo` ni D-Bus.
 - **Proxy real global** (Sin proxy / Sistema / HTTP / HTTPS / SOCKS5) en
   reqwest y sidecars (`ndm-core/src/proxy.rs`).
 - **Escritorio**: single-instance, tray con menú completo, selector nativo de

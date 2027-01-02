@@ -33,7 +33,7 @@ GUI **Tauri v2** (`ndm-gui`) con frontend Vanilla TypeScript + Vite + CSS **100 
 | Windows | `%LOCALAPPDATA%\Nexus Download Manager\`, `%APPDATA%\Nexus Download Manager\` | `ndm.db` |
 | macOS | `~/Library/Application Support/Nexus Download Manager/` | `ndm.db` |
 
-Modo portable: un archivo `portable.txt` junto al ejecutable usa `./data/` y `./bin/`.
+Modo portable: un archivo `portable.txt` junto al lanzador usa `./data/` y `./bin/`; en Linux el runtime WebKitGTK/GTK va en `usr/` y se arranca con `./ndm-gui`.
 La carpeta de descargas es siempre la real del usuario (`dirs::download_dir()` /
 `xdg-user-dir DOWNLOAD`); nunca `/Descargas`.
 
@@ -73,9 +73,10 @@ npm run build          # genera dist/ndm-ext-chromium.zip y dist/ndm-ext-firefox
 - Firefox: `gecko.id = ndm@ndm.local`.
 - Chromium: clave pública RSA fija en `manifest.chromium.json`; nunca se guarda
   una clave privada en el repositorio.
-- Auto-registro silencioso de `com.ndm.bridge` en `postinst` del `.deb`, en Inno
-  Setup y en el primer arranque de `ndm-gui` (Chrome, Chromium, Brave, Edge,
-  Vivaldi, Opera, Firefox, LibreWolf, Waterfox, Floorp, Zen).
+- Auto-registro silencioso de `com.ndm.bridge` en Inno Setup y en el primer
+  arranque de `ndm-gui` (Chrome, Chromium, Brave, Edge, Vivaldi, Opera,
+  Firefox, LibreWolf, Waterfox, Floorp, Zen). En `.deb` el `postinst` no usa
+  D-Bus, `su` ni `sudo`; el registro manual es `ndm install-browser-hosts`.
 
 ### Icono maestro
 
@@ -101,10 +102,15 @@ Regenera `assets/icons/icon-{16,32,48,64,128,256,512}.png`, `assets/icons/ndm.ic
   - Windows: Mica → Acrylic → Blur; fallback sólido si falla o Windows antiguo.
   - Linux: `apply_wayland_blur` solo en Wayland con `ext-background-effect-v1`
     (p. ej. KDE Plasma 6.8+); en X11/Xfce, GPU sin soporte, `<= 4 GB RAM`,
-    `prefers-reduced-motion` o modo `Ligero` → superficie sólida `#111318`
-    sin `backdrop-blur`. La variable `WEBKIT_DISABLE_DMABUF_RENDERER=1` se define
-    antes de GTK/WebKitGTK en Linux X11 o GPUs Intel/Nvidia problemáticas,
-    respetando siempre el valor del usuario.
+    `prefers-reduced-motion` o modo `Ligero` la ventana se crea **opaca**
+    (sin transparencia nativa) con superficie sólida `#111318` y sin
+    `backdrop-blur`, para que nunca quede negra en X11 sin compositor. Antes de
+    GTK/WebKitGTK se define `WEBKIT_DISABLE_DMABUF_RENDERER=1` en X11, RAM baja
+    o Intel/Nvidia, y `WEBKIT_DISABLE_COMPOSITING_MODE=1` en X11, Intel o RAM
+    baja; siempre se respeta lo que el usuario ponga en el entorno.
+- **Selector de carpetas**: en Linux usa el diálogo GTK3 en proceso (`rfd`
+  feature `gtk3`), sin `xdg-desktop-portal` ni D-Bus, por lo que no aparece
+  `org.freedesktop.DBus.Error.NoReply` ni se cuelga si falta el portal.
 - **Ajuste `Efectos visuales`** en `Opciones → General`: Automático (según
   gráfica) / Completo (transparencia y animaciones) / Ligero (sin transparencia
   ni animaciones).
@@ -139,8 +145,11 @@ configuración global vive en `ndm-core/src/proxy.rs` y se aplica al transporte
 
 - **Linux**: `ubuntu-24.04` + `container: ubuntu:22.04` con
   `libwebkit2gtk-4.1-dev`; gates `readelf -n` sin `x86-64-v3` y GLIBC `<= 2.35`;
-  `.deb` con `Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libayatana-appindicator3-1 | libappindicator3-1`,
-  `AppImage` y `portable.tar.gz`.
+  WebKitGTK 4.1 + JavaScriptCore + GTK3 + GIO modules + typelibs + helpers
+  (`WebKitWebProcess`, `WebKitNetworkProcess`) embebidos dentro de `.deb`,
+  `AppImage` y `portable.tar.gz` (el `.deb` ya no depende de
+  `libwebkit2gtk-4.1-0`); verificación con `ldd` y gates sobre cada paquete
+  extraído.
 - **Windows**: `setup.exe` (Inno Setup) y `portable.zip`.
 - **macOS Universal** (`arm64` + `x86_64`): `.dmg` y `portable.zip`.
 - **Extensión**: `ndm-ext-chromium.zip` y `ndm-ext-firefox.zip`.
