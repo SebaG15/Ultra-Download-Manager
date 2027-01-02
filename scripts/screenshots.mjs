@@ -112,6 +112,13 @@ const POPUP_MOCK = () => {
 };
 
 async function main() {
+  for (const [label, file] of [["UI", path.join(uiDist, "index.html")], ["extensión", path.join(extDist, "popup/popup.html")]]) {
+    try {
+      await readFile(file);
+    } catch {
+      throw new Error(`Falta el build de ${label} (${file}). Ejecuta npm run build antes de las capturas.`);
+    }
+  }
   await rm(outDir, { recursive: true, force: true });
   await mkdir(outDir, { recursive: true });
 

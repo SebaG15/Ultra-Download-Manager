@@ -92,6 +92,7 @@ jobs:
           npm ci --no-audit --no-fund --prefix extension
           npm run build --prefix extension
           npm ci --no-audit --no-fund --prefix rust/crates/ndm-gui/ui
+          npm run build --prefix rust/crates/ndm-gui/ui
 
       - name: Instalar Playwright + Chromium
         run: |
