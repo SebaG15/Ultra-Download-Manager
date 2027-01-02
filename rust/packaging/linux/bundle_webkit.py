@@ -245,6 +245,40 @@ def bundle_helpers(root: Path, exec_dir: Path, bundle_dir: Path) -> list[Path]:
     return seeds
 
 
+def bundle_appindicator(root: Path, libdir: Path) -> list[Path]:
+    """Tray icon library is dlopen'd by libappindicator-sys, so ldd never sees
+    it. Bundle it (and its dependencies) explicitly."""
+    dst_lib = root / "usr/lib"
+    dst_lib.mkdir(parents=True, exist_ok=True)
+    search_dirs = [libdir, Path("/usr/lib"), Path("/usr/lib64")]
+    seeds: list[Path] = []
+    ayatana = next(
+        (d / "libayatana-appindicator3.so.1" for d in search_dirs if (d / "libayatana-appindicator3.so.1").is_file()),
+        None,
+    )
+    legacy = next(
+        (d / "libappindicator3.so.1" for d in search_dirs if (d / "libappindicator3.so.1").is_file()),
+        None,
+    )
+    if ayatana is None and legacy is None:
+        fail("could not find libayatana-appindicator3.so.1 or libappindicator3.so.1")
+    if ayatana is not None:
+        dst = dst_lib / "libayatana-appindicator3.so.1"
+        copy_file(ayatana, dst, 0o644)
+        seeds.append(dst)
+        if legacy is None or legacy.resolve() == ayatana.resolve():
+            link = dst_lib / "libappindicator3.so.1"
+            if link.exists() or link.is_symlink():
+                link.unlink()
+            os.symlink("libayatana-appindicator3.so.1", link)
+            legacy = None
+    if legacy is not None:
+        dst = dst_lib / "libappindicator3.so.1"
+        copy_file(legacy, dst, 0o644)
+        seeds.append(dst)
+    return seeds
+
+
 def bundle_gio_modules(root: Path, libdir: Path) -> list[Path]:
     src_dir = next(
         (
@@ -458,6 +492,7 @@ def bundle(root: Path) -> None:
     if ndm_cli.is_file():
         seeds.append(ndm_cli)
     seeds += bundle_helpers(root, exec_dir, bundle_dir)
+    seeds += bundle_appindicator(root, libdir)
     seeds += bundle_gio_modules(root, libdir)
     seeds += bundle_gdk_pixbuf(root, libdir)
     bundle_typelibs(root, libdir)
@@ -515,7 +550,12 @@ def verify(root: Path) -> None:
     env["LD_LIBRARY_PATH"] = str(usr_lib) + (
         f":{env['LD_LIBRARY_PATH']}" if env.get("LD_LIBRARY_PATH") else ""
     )
-    targets = [ndm_gui, *helpers, injected]
+    appindicator = usr_lib / "libayatana-appindicator3.so.1"
+    if not appindicator.is_file():
+        appindicator = usr_lib / "libappindicator3.so.1"
+    if not appindicator.exists():
+        fail("missing bundled tray library libayatana-appindicator3.so.1 / libappindicator3.so.1")
+    targets = [ndm_gui, *helpers, injected, appindicator]
     targets += sorted((root / "usr/lib/gio/modules").glob("*.so"))
     targets += sorted((root / "usr/lib/gdk-pixbuf-2.0/2.10.0/loaders").glob("*.so"))
     for target in targets:

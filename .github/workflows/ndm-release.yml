@@ -265,7 +265,7 @@ jobs:
           Section: net
           Priority: optional
           Architecture: amd64
-          Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libfreetype6, libexpat1, libgl1, libegl1, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0
+          Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libfreetype6, libexpat1, zlib1g, libuuid1, libgl1, libegl1, libx11-6, libx11-xcb1, libxcb1, libxcb-render0, libxcb-shm0, libxcb-randr0, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libwayland-server0, libgbm1, libdrm2, libsystemd0, libudev1, libblkid1, libmount1, libselinux1, libcap2, libp11-kit0, libgpg-error0
           Installed-Size: $(du -sk "$PKG" | cut -f1)
           Maintainer: SebaG15 <https://github.com/SebaG15/Ultra-Download-Manager>
           Description: Nexus Download Manager (Tauri v2 + Rust, Obsidian Blue) con WebKitGTK 4.1 embebido
